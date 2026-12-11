@@ -148,23 +148,47 @@ function defaultBanner(handle) {
   return new Raw(`<svg viewBox="0 0 920 200" preserveAspectRatio="xMidYMid slice" aria-hidden="true">${s}</svg>`);
 }
 
-/* ---------- problem text: plain text + $math$ + [figure 1] ---------- */
+/* ---------- problem text: plain text + LaTeX + [figure 1] ---------- */
+// Math may be written as $...$, \(...\), $$...$$, \[...\], or a bare \begin{align}...\end{align} block.
+const MATH = new RegExp(String.raw`\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|(\\begin\{((?:equation|align|alignat|gather)\*?)\}[\s\S]*?\\end\{\4\})|\$([^$\n]+?)\$|\\\(([\s\S]+?)\\\)`, 'g');
 function tex(src, displayMode) {
   try { return window.katex.renderToString(src, { displayMode, throwOnError: false }); } catch { return esc(src); }
 }
+// Common LaTeX text commands, applied to prose that is already escaped.
+function proseTex(s, lists) {
+  return s
+    .replace(/\\begin\{(itemize|enumerate)\}[ \t]*\n?|\\end\{(?:itemize|enumerate)\}[ \t]*\n?|\\item\b[ \t]*/g, (m, kind) => {
+      if (kind) { lists.push({ kind, n: 0 }); return ''; }
+      if (m.startsWith('\\end')) { lists.pop(); return ''; }
+      const l = lists.at(-1);
+      return l?.kind === 'enumerate' ? `${++l.n}. ` : '• ';
+    })
+    .replace(/\\(?:sub)*section\*?\{([^{}]*)\}/g, '<strong>$1</strong>')
+    .replace(/\\textbf\{([^{}]*)\}/g, '<strong>$1</strong>')
+    .replace(/\\(?:textit|emph)\{([^{}]*)\}/g, '<em>$1</em>')
+    .replace(/\\underline\{([^{}]*)\}/g, '<u>$1</u>')
+    .replace(/\\\\[ \t]*\n?/g, '\n')
+    .replace(/\\([%&#_{}])/g, '$1');
+}
 function rich(text, figures = []) {
-  const used = new Set();
+  const src = String(text || ''), used = new Set(), lists = [];
   const fig = i => `<figure><img src="${esc(imgUrl(figures[i]))}" alt="Figure ${i + 1}"></figure>`;
-  let out = String(text || '').split(/(\$\$[\s\S]+?\$\$|\$[^$\n]+?\$)/).map((part, i, all) => {
-    if (i && all[i - 1].startsWith('$$')) part = part.replace(/^\n+/, '');
-    if (i % 2) return part.startsWith('$$') ? `<span class="disp">${tex(part.slice(2, -2), true)}</span>` : tex(part.slice(1, -1), false);
-    return part.split(/\[figure (\d+)\]/i).map((s, j) => {
-      if (j % 2 === 0) return esc(s);
-      if (!figures[s - 1]) return `[figure ${esc(s)}]`;
-      used.add(s - 1);
-      return fig(s - 1);
-    }).join('');
+  const prose = part => part.split(/\[figure (\d+)\]/i).map((s, j) => {
+    if (j % 2 === 0) return proseTex(esc(s), lists);
+    if (!figures[s - 1]) return `[figure ${esc(s)}]`;
+    used.add(s - 1);
+    return fig(s - 1);
   }).join('');
+  let out = '', last = 0, display = false;
+  for (const m of src.matchAll(MATH)) {
+    const before = src.slice(last, m.index);
+    out += prose(display ? before.replace(/^\n+/, '') : before);
+    const block = m[1] ?? m[2] ?? m[3];
+    display = block !== undefined;
+    out += display ? `<span class="disp">${tex(block, true)}</span>` : tex(m[5] ?? m[6], false);
+    last = m.index + m[0].length;
+  }
+  out += prose(display ? src.slice(last).replace(/^\n+/, '') : src.slice(last));
   out = out.replace(/\n*(<span class="disp">|<figure>)/g, '$1').replace(/(<\/figure>)\n*/g, '$1');
   figures.forEach((_, i) => { if (!used.has(i)) out += fig(i); });
   return new Raw(`<div class="text">${out}</div>`);
@@ -591,7 +615,7 @@ adminPage(/^\/admin\/edit\/(new|\d+)$/, async ([, id]) => {
       <label for="vars">Variables in the answer</label><input id="vars" name="vars" value="${p.variables}" placeholder="m, g, v_0, \\theta"><p class="hint">Separate with commas. Include every letter the answer uses, even g.</p>
       <div class="label">Answer</div><div id="box"></div>
       <div class="label">Test an answer</div><div id="test"></div><div class="row" style="margin-top:10px"><button type="button" id="try">Test it</button><span id="tried" role="status"></span></div>
-      <label for="sol">Solution</label><textarea id="sol" name="sol" style="min-height:180px">${p.solution}</textarea>
+      <label for="sol">Solution</label><textarea id="sol" name="sol" style="min-height:180px">${p.solution}</textarea><p class="hint">Write it like LaTeX: $…$, \\(…\\), $$…$$, \\[…\\], \\begin{align}…\\end{align}, \\textbf{…}, \\emph{…}, and itemize or enumerate lists all work.</p>
       <div class="row end"><button class="main-btn" value="publish">${p.published ? 'Save changes' : 'Publish'}</button><button value="draft">${p.published ? 'Move to drafts' : 'Save draft'}</button><button type="button" id="look">Preview</button>${p.id && h`<button type="button" class="danger" id="del">Delete</button>`}</div><p class="msg" role="status"></p></form>
       <section id="preview" class="problem"></section>`,
     async mount() {
@@ -628,6 +652,8 @@ adminPage(/^\/admin\/edit\/(new|\d+)$/, async ([, id]) => {
           validateAnswer(row.answer, row.variables);
           for (const [name, text] of [['problem', row.body], ['solution', row.solution]]) {
             if (text.replaceAll('$$', '').split('$').length % 2 === 0 || text.split('$$').length % 2 === 0) throw new Error(`A dollar sign is missing around some math in the ${name}.`);
+            const n = re => (text.match(re) || []).length;
+            if (n(/\\\[/g) !== n(/\\\]/g) || n(/\\\(/g) !== n(/\\\)/g)) throw new Error(`A \\[ or \\( in the ${name} isn’t closed.`);
           }
           for (const [, n] of row.body.matchAll(/\[figure (\d+)\]/gi)) if (!figs[n - 1]) throw new Error(`The problem mentions figure ${n}, but there’s no figure ${n}.`);
         }
