@@ -60,9 +60,12 @@ form .row.end { margin-top: 22px; }
 .hero { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 48px; align-items: center; }
 .hero h1 { font-size: clamp(40px, 5.4vw, 62px); margin-bottom: 18px; }
 .hero p { font-size: 19px; max-width: 40ch; }
-.chart { width: 100%; height: auto; display: block; }
-.chart text { font: 22px var(--sans); fill: var(--soft); }
-.chart a:hover circle, .chart a:focus circle { fill: var(--red); stroke: var(--red); }
+.chart { width: 100%; height: auto; display: block; background: #0b1430; border-radius: 4px; }
+.chart text { font: 22px var(--sans); fill: #c9d3ea; }
+.chart a:hover circle, .chart a:focus circle { fill: #e5533f; stroke: #e5533f; }
+.chart .lucky { cursor: pointer; }
+.sky-small { max-width: 720px; }
+.chart .lucky:hover path, .chart .lucky:focus path { stroke-width: 3.5; }
 .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); margin: 44px 0 0; padding: 0; border-top: 1px solid var(--ink); border-bottom: 1px solid var(--ink); }
 .stats div { padding: 14px 18px 16px; border-left: 1px solid var(--hair); }
 .stats div:first-child { border: 0; padding-left: 0; }
