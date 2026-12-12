@@ -315,7 +315,7 @@ page(/^\/$/, async () => {
       <p>${list.length ? 'Every problem is a star, and every category is its own patch of sky. Select a star to open its problem.' : 'Every problem will be a star here. The sky is empty until the first one is published.'} People who solve a problem rate its difficulty, and harder problems shine brighter.</p>
       <p class="row">${TIERS.map((t, i) => h`<span class="tier">${mark(i + 1)}${t}</span>`)}</p>
       <h2>What members do</h2>
-      <div class="three"><div><h3>Solve</h3><p>Get the answer right to unlock the full solution and climb the ranking.</p></div>
+      <div class="three"><div><h3>Solve</h3><p>Get the answer right to mark the problem solved and climb the ranking.</p></div>
       <div><h3>Suggest</h3><p>Send in a problem idea, or report an error. Replies come to your mailbox.</p></div>
       <div><h3>Keep a profile</h3><p>Choose a banner, picture, and description, and show what you’ve solved.</p></div></div>`,
     mount() {
@@ -381,7 +381,6 @@ page(/^\/problem\/([\d.-]+)$/, async ([, code]) => {
       <div class="meta"><span class="num" title="${elementsOf(p.num)}">${code}</span><a href="#/problems?category=${p.category_id}">${catName(p.category_id)}</a>${tierTag(p, true)}<span>${p.solved || 0} of ${plural(p.opened, 'person').replace('persons', 'people')} solved it</span></div>
       ${rich(full.body, full.figures)}
       <section class="answer">${open ? h`<h2>${me.is_admin ? 'Answer (admin view)' : 'Solved'}</h2>${rich('$$' + full.answer + '$$')}
-          <h2>Solution</h2>${full.solution ? rich(full.solution) : h`<p class="quiet">No written solution yet.</p>`}
           ${!me.is_admin && h`<h2>How hard was it?</h2><div class="votes">${TIERS.map((t, i) => h`<button type="button" data-vote="${i + 1}" aria-pressed="${vote?.tier === i + 1}">${mark(i + 1)}${t}</button>`)}</div><p class="msg" id="votemsg" role="status"></p>`}`
         : me ? h`<form id="solve"><h2>Your answer</h2><div id="box"></div>
           <p class="hint">${full.variables.trim() ? h`Use these variables: ${new Raw(full.variables.split(',').map(v => tex(v.trim(), false)).join(', '))}` : ''}</p>
@@ -601,7 +600,7 @@ adminPage(/^\/admin\/problems$/, async () => {
 
 adminPage(/^\/admin\/edit\/(new|\d+)$/, async ([, id]) => {
   cats = await q(sb.from('categories').select('*').order('id'));
-  const p = id === 'new' ? { title: '', body: '', figures: [], variables: '', answer: '', solution: '', published: false, category_id: cats[0]?.id } : await q(sb.from('problems').select('*').eq('id', id).maybeSingle());
+  const p = id === 'new' ? { title: '', body: '', figures: [], variables: '', answer: '', published: false, category_id: cats[0]?.id } : await q(sb.from('problems').select('*').eq('id', id).maybeSingle());
   if (!p) return missing('There’s no problem here.');
   const figs = [...p.figures];
   return {
@@ -610,12 +609,11 @@ adminPage(/^\/admin\/edit\/(new|\d+)$/, async ([, id]) => {
       <p class="quiet">${p.num ? h`ID ${codeOf(p)} (${elementsOf(p.num)}). The category is fixed because it’s part of the ID.` : 'This problem gets its ID when you first publish it.'}</p>
       <form id="f"><label for="cat">Category</label><select id="cat" name="cat" ${p.num ? new Raw('disabled') : ''}>${cats.map(c => h`<option value="${c.id}" ${c.id === p.category_id ? new Raw('selected') : ''}>${c.id} ${c.name}</option>`)}</select>
       <label for="title">Name</label><input id="title" name="title" maxlength="120" value="${p.title}" required>
-      <label for="body">Problem</label><textarea id="body" name="body" style="min-height:220px">${p.body}</textarea><p class="hint">Put math between dollar signs: $v = at$, or $$v = at$$ for its own line.</p>
+      <label for="body">Problem</label><textarea id="body" name="body" style="min-height:220px">${p.body}</textarea><p class="hint">Write it like LaTeX: $…$, \\(…\\), $$…$$, \\[…\\], \\begin{align}…\\end{align}, \\textbf{…}, \\emph{…}, and itemize or enumerate lists all work.</p>
       <label for="figs">Figures</label><input id="figs" type="file" accept="image/*" multiple><p class="hint">Write [figure 1] in the problem to place a figure. Otherwise it goes at the end.</p><div class="figs" id="figlist"></div>
       <label for="vars">Variables in the answer</label><input id="vars" name="vars" value="${p.variables}" placeholder="m, g, v_0, \\theta"><p class="hint">Separate with commas. Include every letter the answer uses, even g.</p>
       <div class="label">Answer</div><div id="box"></div>
       <div class="label">Test an answer</div><div id="test"></div><div class="row" style="margin-top:10px"><button type="button" id="try">Test it</button><span id="tried" role="status"></span></div>
-      <label for="sol">Solution</label><textarea id="sol" name="sol" style="min-height:180px">${p.solution}</textarea><p class="hint">Write it like LaTeX: $…$, \\(…\\), $$…$$, \\[…\\], \\begin{align}…\\end{align}, \\textbf{…}, \\emph{…}, and itemize or enumerate lists all work.</p>
       <div class="row end"><button class="main-btn" value="publish">${p.published ? 'Save changes' : 'Publish'}</button><button value="draft">${p.published ? 'Move to drafts' : 'Save draft'}</button><button type="button" id="look">Preview</button>${p.id && h`<button type="button" class="danger" id="del">Delete</button>`}</div><p class="msg" role="status"></p></form>
       <section id="preview" class="problem"></section>`,
     async mount() {
@@ -631,7 +629,7 @@ adminPage(/^\/admin\/edit\/(new|\d+)$/, async ([, id]) => {
         catch (e) { say(msg, friendly(e)); }
         input.value = '';
       };
-      $('#look').onclick = () => { $('#preview').innerHTML = h`<h2>Preview</h2>${rich($('#body').value, figs)}<h2>Solution</h2>${rich($('#sol').value)}`.s; $('#preview').scrollIntoView(); };
+      $('#look').onclick = () => { $('#preview').innerHTML = h`<h2>Preview</h2>${rich($('#body').value, figs)}`.s; $('#preview').scrollIntoView(); };
       $('#del')?.addEventListener('click', async () => {
         try { if (await deleteProblem(p)) go('/admin/problems'); } catch (e) { say($('#f .msg'), friendly(e)); }
       });
@@ -645,12 +643,12 @@ adminPage(/^\/admin\/edit\/(new|\d+)$/, async ([, id]) => {
       onForm('#f', async (fd, ok, f, by) => {
         // Pressing Enter in a field saves without changing whether the problem is public.
         const published = by?.value === 'publish' ? true : by?.value === 'draft' ? false : p.published;
-        const row = { title: fd.get('title').trim(), body: fd.get('body').trim(), figures: figs, variables: fd.get('vars').trim(), answer: answer.value.trim(), solution: fd.get('sol').trim(), published };
+        const row = { title: fd.get('title').trim(), body: fd.get('body').trim(), figures: figs, variables: fd.get('vars').trim(), answer: answer.value.trim(), published };
         if (!p.num) row.category_id = +fd.get('cat');
         if (published) {
           if (!row.body && !figs.length) throw new Error('Write the problem before publishing it.');
           validateAnswer(row.answer, row.variables);
-          for (const [name, text] of [['problem', row.body], ['solution', row.solution]]) {
+          for (const [name, text] of [['problem', row.body]]) {
             if (text.replaceAll('$$', '').split('$').length % 2 === 0 || text.split('$$').length % 2 === 0) throw new Error(`A dollar sign is missing around some math in the ${name}.`);
             const n = re => (text.match(re) || []).length;
             if (n(/\\\[/g) !== n(/\\\]/g) || n(/\\\(/g) !== n(/\\\)/g)) throw new Error(`A \\[ or \\( in the ${name} isn’t closed.`);
