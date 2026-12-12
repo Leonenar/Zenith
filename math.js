@@ -61,6 +61,15 @@ function tokenize(src) {
     }
     else if ((m = /^\\placeholder(\[[^\]]*\])?(\{[^{}]*\})?/.exec(s))) throw new MathError('There is still an empty box to fill in.');
     else if ((m = /^\\(left|right|mleft|mright)\s*(\||\\vert|\\lvert|\\rvert)/.exec(s))) out.push({ t: m[1].endsWith('left') ? 'abs(' : 'abs)' });
+    // \dot{x}, \ddot\theta, \dot{x}_1: a time derivative is a variable of its own, separate from x.
+    else if ((m = /^\\(dot|ddot)\s*(?:\{\s*(\\?[a-zA-Z]+)\s*\}|(\\[a-zA-Z]+|[a-zA-Z]))/.exec(s))) {
+      let v = m[2] || m[3];
+      if (v.startsWith('\\')) {
+        v = ALIAS[v.slice(1)] || v.slice(1);
+        if (!GREEK.has(v)) throw new MathError(`Put a variable after \\${m[1]}, as in \\${m[1]}{x}.`);
+      } else if (v.length > 1) throw new MathError(`Put one letter after \\${m[1]}, as in \\${m[1]}{x}.`);
+      out.push({ t: 'id', v: `${m[1]}{${v}}` });
+    }
     else if ((m = /^\\([a-zA-Z]+)/.exec(s))) {
       const c = ALIAS[m[1]] || m[1];
       if (SKIP.has(c)) { /* layout only */ }
@@ -79,6 +88,7 @@ function tokenize(src) {
       else if (c === 'rbrack') out.push({ t: ']' });
       else if (c === 'lparen') out.push({ t: '(' });
       else if (c === 'rparen') out.push({ t: ')' });
+      else if (c === 'dot' || c === 'ddot') throw new MathError(`Put a variable after \\${c}, as in \\${c}{x}.`);
       else if (c === 'pm' || c === 'mp') throw new MathError('Enter one sign, not ±.');
       else throw new MathError(`Zenith can't read \\${m[1]} in an answer.`);
     }
@@ -273,7 +283,7 @@ export function parse(latex, declared) {
 function build(latex, variables) {
   const declared = variables instanceof Set ? variables : variableSet(variables);
   const f = parse(latex, declared);
-  const extra = [...f.vars].filter(v => !declared.has(v));
+  const extra = [...f.vars].filter(v => !declared.has(v)).map(v => v.replace(/^(d?dot)\{/, '\\$1{'));
   if (extra.length) throw new MathError(`${extra.join(', ')} ${extra.length > 1 ? "aren't variables" : "isn't a variable"} in this problem.`);
   return f;
 }
