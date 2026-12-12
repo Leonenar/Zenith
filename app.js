@@ -115,30 +115,60 @@ function rnd(seed) {  // repeatable random numbers, so the sky never rearranges 
   let x = (seed * 2654435761) >>> 0;
   return () => { x = (x + 0x6D2B79F5) >>> 0; let t = Math.imul(x ^ x >>> 15, 1 | x); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
 }
-function skyChart(list) {
-  const R = 250, n = Math.max(cats.length, 1), xy = (r, a) => [(r * Math.sin(a)).toFixed(1), (-r * Math.cos(a)).toFixed(1)];
+// Problems made before this time keep the places they already had on the chart.
+// Later ones get a random place in their category's sector, clear of the edges and of other stars.
+const SPACED_FROM = Date.parse('2026-12-13T00:00:00+09:00');
+const SKY = { R: 250, inner: 45, outer: 222, edge: 18, gap: 28 };
+function starPlaces(list) {
+  const { R, inner, outer, edge, gap } = SKY, n = Math.max(cats.length, 1), w = 2 * Math.PI / n;
+  const at = new Map(), taken = [], fresh = [];
+  const put = (p, r, a) => { const pt = [r * Math.sin(a), -r * Math.cos(a)]; at.set(p.id, pt); taken.push(pt); };
+  for (const p of list) {
+    const i = cats.findIndex(c => c.id === p.category_id);
+    if (i < 0) continue;
+    if (Date.parse(p.created_at) < SPACED_FROM) {
+      const g = rnd(p.category_id * 1000 + p.num);
+      put(p, 30 + 205 * Math.sqrt(g()), i * w + w * (.12 + .76 * g()));
+    } else fresh.push([p, i]);
+  }
+  for (const [p, i] of fresh) {             // in order of problem number, so earlier stars never move
+    const g = rnd(p.category_id * 1000 + p.num), a0 = i * w;
+    let best = null, score = -Infinity;
+    for (let k = 0; k < 400 && score < 1; k++) {
+      const r = Math.sqrt(inner ** 2 + (outer ** 2 - inner ** 2) * g()), a = a0 + w * g();
+      const x = r * Math.sin(a), y = -r * Math.cos(a);
+      let s = Infinity;                       // 1 or more means the spot is far enough from everything
+      if (n > 1) for (const d of [a - a0, a0 + w - a]) s = Math.min(s, (d >= Math.PI / 2 ? r : r * Math.sin(d)) / edge);
+      for (const [u, v] of taken) s = Math.min(s, Math.hypot(x - u, y - v) / gap);
+      if (s > score) { score = s; best = [r, a]; }
+    }
+    put(p, ...best);                          // in a crowded sector, the roomiest spot found
+  }
+  return at;
+}
+// list: every published problem, which fixes where each star sits.
+// show: the stars to draw. starred: colour the reader's starred problems yellow. lucky: the cross opens a random problem.
+function skyChart(list, { show = list, starred = false, lucky = false, label = 'Star chart of every problem' } = {}) {
+  const R = SKY.R, n = Math.max(cats.length, 1), at = starPlaces(list), xy = (r, a) => [(r * Math.sin(a)).toFixed(1), (-r * Math.cos(a)).toFixed(1)];
   let grid = '', sky = '';
-  for (const r of [62, 125, 188, R]) grid += `<circle r="${r}" fill="none" stroke="${r === R ? '#18294d' : '#b9c1cf'}" stroke-width="${r === R ? 1.4 : .8}"/>`;
+  for (const r of [62, 125, 188, R]) grid += `<circle r="${r}" fill="none" stroke="${r === R ? '#8c9cc4' : '#2c3b63'}" stroke-width="${r === R ? 1.4 : .8}"/>`;
   for (let d = 0; d < 360; d += 5) {
     const a = d * Math.PI / 180, [x1, y1] = xy(R, a), [x2, y2] = xy(R + (d % 30 ? 5 : 11), a);
-    grid += `<path d="M${x1} ${y1}L${x2} ${y2}" stroke="#18294d" stroke-width=".8"/>`;
+    grid += `<path d="M${x1} ${y1}L${x2} ${y2}" stroke="#8c9cc4" stroke-width=".8"/>`;
   }
   cats.forEach((c, i) => {
     const a0 = i / n * 2 * Math.PI, w = 2 * Math.PI / n, mid = a0 + w / 2, [x, y] = xy(R, a0);
-    if (n > 1) grid += `<path d="M0 0L${x} ${y}" stroke="#b9c1cf" stroke-width=".8"/>`;
+    if (n > 1) grid += `<path d="M0 0L${x} ${y}" stroke="#2c3b63" stroke-width=".8"/>`;
     const [tx, ty] = xy(R + 22, mid), s = Math.sin(mid);
     grid += `<text x="${tx}" y="${+ty + 5}" text-anchor="${Math.abs(s) < .3 ? 'middle' : s > 0 ? 'start' : 'end'}">${esc(c.name)}</text>`;
-    const pts = list.filter(p => p.category_id === c.id).map(p => {
-      const g = rnd(c.id * 1000 + p.num);
-      return [p, ...xy(30 + 205 * Math.sqrt(g()), a0 + w * (.12 + .76 * g()))];
-    });
-    if (pts.length > 1) sky += `<path d="M${pts.map(([, x, y]) => `${x} ${y}`).join('L')}" fill="none" stroke="#8390a8" stroke-width=".8"/>`;
+    const pts = show.filter(p => p.category_id === c.id && at.has(p.id)).map(p => [p, ...at.get(p.id).map(v => v.toFixed(1))]);
     for (const [p, x, y] of pts) {
-      const t = tierNum(p), r = [4, 3.4, 4.6, 6, 7.4, 9][t];
-      sky += `<a href="#/problem/${codeOf(p)}" aria-label="${esc(codeOf(p) + ' ' + p.title)}"><title>${esc(codeOf(p) + '  ' + p.title)}</title><circle cx="${x}" cy="${y}" r="13" style="fill:transparent;stroke:none"/><circle cx="${x}" cy="${y}" r="${r}" fill="${t ? '#18294d' : '#f2f3ef'}" stroke="${t ? '#f2f3ef' : '#18294d'}" stroke-width="1.5"/></a>`;
+      const t = tierNum(p), r = [3, 1.3, 1.9, 2.6, 6, 8][t];   // unrated, then Simple to Anomaly
+      const col = starred && p.starred ? '#ffc93c' : t ? '#fff' : '#c9d3ea';
+      sky += `<a href="#/problem/${codeOf(p)}" aria-label="${esc(codeOf(p) + ' ' + p.title)}"><title>${esc(codeOf(p) + '  ' + p.title)}</title><circle cx="${x}" cy="${y}" r="13" style="fill:transparent;stroke:none"/><circle cx="${x}" cy="${y}" r="${r}" ${t ? `fill="${col}" filter="url(#glow)"` : `fill="#0b1430" stroke="${col}" stroke-width="1.2"`}/></a>`;
     }
   });
-  return new Raw(`<svg class="chart" viewBox="-455 -300 910 600" role="group" aria-label="Star chart of every problem">${grid}<path d="M-7 0H7M0 -7V7" stroke="#a8352a"/>${sky}</svg>`);
+  return new Raw(`<svg class="chart" viewBox="-455 -300 910 600" role="group" aria-label="${esc(label)}"><defs><filter id="glow" x="-300%" y="-300%" width="700%" height="700%"><feGaussianBlur stdDeviation="2.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>${grid}${lucky && list.length ? `<g id="lucky" class="lucky" role="button" tabindex="0" aria-label="Open a random problem"><title>Random problem</title><circle r="20" style="fill:transparent;stroke:none"/><path d="M-7 0H7M0 -7V7" stroke="#e5533f" stroke-width="1.5"/></g>` : '<path d="M-7 0H7M0 -7V7" stroke="#e5533f"/>'}${sky}</svg>`);
 }
 function defaultBanner(handle) {
   const g = rnd([...handle].reduce((s, c) => s * 31 + c.charCodeAt(0) >>> 0, 7));
@@ -261,7 +291,7 @@ async function loadMe() {
 async function loadProblems() {
   const [c, list, stats, mine, stars] = await Promise.all([
     q(sb.from('categories').select('*').order('id')),
-    qAll(() => sb.from('problems').select('id,category_id,num,title,published').eq('published', true).order('id')),
+    qAll(() => sb.from('problems').select('id,category_id,num,title,published,created_at').eq('published', true).order('id')),
     qAll(() => sb.from('problem_stats').select('*').order('problem_id')),
     me ? qAll(() => sb.from('attempts').select('problem_id,solved_at').eq('user_id', me.id).order('problem_id')) : [],
     me ? qAll(() => sb.from('stars').select('problem_id').eq('user_id', me.id).order('problem_id')) : [],
@@ -309,16 +339,23 @@ page(/^\/$/, async () => {
     html: h`<section class="hero"><div><h1>Physics problems worth looking up for.</h1>
       <p>Zenith is a bank of physics problems. Each one has a single expression as its answer. Work it out, type it in, and find out at once whether you’re right.</p>
       <div class="row"><a class="btn main-btn" href="#/problems">Browse problems</a>${!me && h`<a class="btn" href="#/join">Join Zenith</a>`}</div></div>
-      <div>${skyChart(list)}</div></section>
+      <div>${skyChart(list, { starred: !!me, lucky: true })}</div></section>
       <dl class="stats" id="stats">${nums(stats)}</dl>
       <h2>Reading the chart</h2>
-      <p>${list.length ? 'Every problem is a star, and every category is its own patch of sky. Select a star to open its problem.' : 'Every problem will be a star here. The sky is empty until the first one is published.'} People who solve a problem rate its difficulty, and harder problems shine brighter.</p>
+      <p>${list.length ? 'Every problem is a star, and every category is its own patch of sky. Select a star to open its problem, or the red cross in the centre for a random one.' + (me ? ' Problems you starred shine yellow.' : '') : 'Every problem will be a star here. The sky is empty until the first one is published.'} People who solve a problem rate its difficulty, and harder problems shine brighter.</p>
       <p class="row">${TIERS.map((t, i) => h`<span class="tier">${mark(i + 1)}${t}</span>`)}</p>
       <h2>What members do</h2>
       <div class="three"><div><h3>Solve</h3><p>Get the answer right to mark the problem solved and climb the ranking.</p></div>
       <div><h3>Suggest</h3><p>Send in a problem idea, or report an error. Replies come to your mailbox.</p></div>
       <div><h3>Keep a profile</h3><p>Choose a banner, picture, and description, and show what you’ve solved.</p></div></div>`,
     mount() {
+      const lucky = $('#lucky');
+      const pick = () => {                    // members get a problem they haven't solved, while any are left
+        const pool = list.filter(p => !p.done), from = pool.length ? pool : list;
+        go('/problem/' + codeOf(from[Math.floor(Math.random() * from.length)]));
+      };
+      lucky?.addEventListener('click', pick);
+      lucky?.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
       const t = setInterval(async () => {
         if (document.hidden) return;
         try { const s = await q(sb.rpc('site_stats')); if ($('#stats')) $('#stats').innerHTML = nums(s).s; } catch { /* try again next time */ }
@@ -409,12 +446,13 @@ page(/^\/problem\/([\d.-]+)$/, async ([, code]) => {
   };
 });
 
+const MEDALS = [['anomaly', 5], ['phenomenal', 4], ['chaotic', 3], ['harmonic', 2], ['simple', 1], ['unrated', 0]];
 page(/^\/ranking$/, async () => {
   const rows = await q(sb.from('ranking').select('*').order('place').order('handle').limit(100));
   return {
     title: 'Ranking',
-    html: h`<h1>Ranking</h1><p class="quiet">By number of problems solved.</p>${rows.length ? h`<div class="scroll"><table><thead><tr><th>Rank</th><th>Member</th><th class="r">Solved</th><th class="r">Attempted</th></tr></thead><tbody>
-      ${rows.map(r => h`<tr><td class="num">${r.place}</td><td><a class="person" href="#/u/${r.handle}">${pic(r, true)}<span>${r.nickname} <span class="quiet">@${r.handle}</span></span></a></td><td class="r">${r.solved}</td><td class="r">${r.opened}</td></tr>`)}</tbody></table></div>` : h`<p>No members yet.</p>`}`,
+    html: h`<h1>Ranking</h1><p class="quiet">Like an Olympic medal table: whoever has solved the most Anomaly problems comes first. Ties go to Phenomenal, then Chaotic, Harmonic, Simple, and unrated problems.</p>${rows.length ? h`<div class="scroll"><table><thead><tr><th>Rank</th><th>Member</th>${MEDALS.map(([, t]) => h`<th class="r"><span class="tier" title="${t ? TIERS[t - 1] : 'Unrated'}">${mark(t)}<span class="wide">${t ? TIERS[t - 1] : 'Unrated'}</span></span></th>`)}<th class="r wide">Solved</th></tr></thead><tbody>
+      ${rows.map(r => h`<tr><td class="num">${r.place}</td><td><a class="person" href="#/u/${r.handle}">${pic(r, true)}<span>${r.nickname} <span class="quiet">@${r.handle}</span></span></a></td>${MEDALS.map(([col]) => h`<td class="r">${r[col]}</td>`)}<td class="r wide">${r.solved}</td></tr>`)}</tbody></table></div>` : h`<p>No members yet.</p>`}`,
   };
 });
 
@@ -434,6 +472,7 @@ page(/^\/u\/([a-z0-9_]+)$/, async ([, handle]) => {
       ${p.hidden && h`<p class="msg bad">This profile is hidden from other members.</p>`}
       ${p.bio && h`<p class="bio">${p.bio}</p>`}
       <dl class="stats"><div><dt>Rank</dt><dd>${rank?.place ?? '–'}</dd></div><div><dt>Solved</dt><dd>${solved.length}</dd></div><div><dt>Attempted</dt><dd>${solved.length + open.length}</dd></div></dl>
+      <h2>Star chart</h2><div class="sky-small">${skyChart(list, { show: solved, label: `Star chart of the problems ${p.nickname} solved` })}</div>
       <h2>By category</h2><div class="scroll"><table><tbody>${cats.map(c => h`<tr><td>${c.name}</td><td class="r">${solved.filter(x => x.category_id === c.id).length} of ${list.filter(x => x.category_id === c.id).length} solved</td></tr>`)}</tbody></table></div>
       <h2>Solved</h2>${solved.length ? ids(solved) : h`<p class="quiet">Nothing yet.</p>`}
       ${open.length > 0 && h`<h2>Attempted</h2>${ids(open)}`}
