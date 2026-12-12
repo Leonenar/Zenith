@@ -1,4 +1,4 @@
-import { codeOf, massOf, elementsOf, check, validateAnswer, variableSet, MathError } from './math.js?v=2';
+import { codeOf, massOf, elementsOf, check, validateAnswer, variableSet, MathError } from './math.js?v=3';
 
 const cfg = window.ZENITH || {};
 const MATHLIVE = 'https://cdn.jsdelivr.net/npm/mathlive@0.111.4/';
